@@ -1,0 +1,41 @@
+{% extends "base.html" %}
+{% block title %}{{ product }} · Crafty Yarn IMS{% endblock %}
+{% block content %}
+  <h1>{{ product.name }} <span class="muted">{{ product.sku }}</span></h1>
+  <div class="actions">
+    <a class="button" href="{% url 'inventory:movement_create' product.pk %}">Record stock movement</a>
+    <a class="button secondary" href="{% url 'inventory:product_update' product.pk %}">Edit</a>
+    <a class="button secondary" href="{% url 'inventory:product_delete' product.pk %}">Delete</a>
+  </div>
+  <dl class="fields">
+    <dt>On hand</dt><dd><strong>{{ product.quantity_on_hand }}</strong>{% if product.is_low_stock %} <span class="badge">at or below reorder level</span>{% endif %}</dd>
+    <dt>Reorder level</dt><dd>{{ product.reorder_level }}</dd>
+    <dt>Category</dt><dd>{{ product.category }}</dd>
+    <dt>Supplier</dt><dd>{{ product.supplier }}</dd>
+    <dt>Fibre</dt><dd>{{ product.fibre }}</dd>
+    <dt>Weight</dt><dd>{{ product.get_weight_display }}</dd>
+    <dt>Colour</dt><dd>{{ product.colour }}</dd>
+    <dt>Unit price</dt><dd>{{ product.unit_price }}</dd>
+  </dl>
+
+  <h2>Movement history</h2>
+  <table>
+    <thead>
+      <tr><th>When</th><th>Type</th><th class="num">Quantity</th><th class="num">Effect</th><th>By</th><th>Note</th></tr>
+    </thead>
+    <tbody>
+      {% for movement in movements %}
+        <tr>
+          <td>{{ movement.created_at|date:"Y-m-d H:i" }}</td>
+          <td>{{ movement.get_movement_type_display }}</td>
+          <td class="num">{{ movement.quantity }}</td>
+          <td class="num">{{ movement.effect }}</td>
+          <td>{{ movement.created_by.get_username|default:"system" }}</td>
+          <td>{{ movement.note }}</td>
+        </tr>
+      {% empty %}
+        <tr><td colspan="6" class="muted">No movements recorded yet.</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+{% endblock %}

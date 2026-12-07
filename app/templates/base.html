@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}Crafty Yarn IMS{% endblock %}</title>
+  <style>
+    :root { --ink: #222; --muted: #666; --line: #ddd; --accent: #7a3e8e; --warn: #b3541e; --ok: #2e7d32; }
+    * { box-sizing: border-box; }
+    body { margin: 0; font: 15px/1.5 system-ui, sans-serif; color: var(--ink); background: #fafafa; }
+    header { display: flex; flex-wrap: wrap; gap: 1rem; align-items: center; padding: .75rem 1.5rem; background: #fff; border-bottom: 1px solid var(--line); }
+    header .brand { font-weight: 700; color: var(--accent); text-decoration: none; margin-right: auto; }
+    nav { display: flex; gap: 1rem; align-items: center; }
+    nav a { color: var(--ink); text-decoration: none; }
+    nav a:hover { color: var(--accent); }
+    main { max-width: 1100px; margin: 1.5rem auto; padding: 0 1.5rem; }
+    h1 { font-size: 1.5rem; margin: 0 0 1rem; }
+    table { width: 100%; border-collapse: collapse; background: #fff; }
+    th, td { text-align: left; padding: .5rem .6rem; border-bottom: 1px solid var(--line); }
+    th { font-size: .85rem; color: var(--muted); text-transform: uppercase; letter-spacing: .03em; }
+    td.num, th.num { text-align: right; }
+    .actions { display: flex; gap: .75rem; align-items: center; margin-bottom: 1rem; }
+    .button, button { display: inline-block; padding: .4rem .9rem; border: 1px solid var(--accent); border-radius: 4px; background: var(--accent); color: #fff; text-decoration: none; cursor: pointer; font: inherit; }
+    .button.secondary, button.secondary { background: #fff; color: var(--accent); }
+    .button.danger, button.danger { background: var(--warn); border-color: var(--warn); }
+    .badge { padding: .1rem .5rem; border-radius: 999px; font-size: .8rem; background: #fde7dc; color: var(--warn); }
+    .messages { list-style: none; padding: 0; margin: 0 0 1rem; }
+    .messages li { padding: .6rem .9rem; border-radius: 4px; background: #e8f5e9; color: var(--ok); margin-bottom: .5rem; }
+    .messages li.error { background: #fde7dc; color: var(--warn); }
+    .errorlist { color: var(--warn); margin: .25rem 0; padding-left: 1.2rem; }
+    form p { margin: 0 0 .9rem; }
+    form label { display: block; font-weight: 600; margin-bottom: .2rem; }
+    form input:not([type=checkbox]), form select, form textarea { width: 100%; max-width: 32rem; padding: .4rem; font: inherit; }
+    .helptext { display: block; color: var(--muted); font-size: .85rem; }
+    dl.fields { display: grid; grid-template-columns: max-content 1fr; gap: .3rem 1.5rem; background: #fff; padding: 1rem; border: 1px solid var(--line); }
+    dl.fields dt { color: var(--muted); }
+    dl.fields dd { margin: 0; }
+    .muted { color: var(--muted); }
+    form.inline { display: inline; }
+  </style>
+</head>
+<body>
+  <header>
+    <a class="brand" href="{% url 'inventory:product_list' %}">Crafty Yarn IMS</a>
+    {% if user.is_authenticated %}
+      <nav>
+        <a href="{% url 'inventory:product_list' %}">Products</a>
+        <a href="{% url 'inventory:low_stock' %}">Low stock</a>
+        <a href="{% url 'inventory:category_list' %}">Categories</a>
+        <a href="{% url 'inventory:supplier_list' %}">Suppliers</a>
+        {% if user.is_staff %}<a href="{% url 'admin:index' %}">Admin</a>{% endif %}
+        <span class="muted">{{ user.get_username }}</span>
+        <form class="inline" method="post" action="{% url 'logout' %}">
+          {% csrf_token %}<button class="secondary" type="submit">Log out</button>
+        </form>
+      </nav>
+    {% endif %}
+  </header>
+  <main>
+    {% if messages %}
+      <ul class="messages">
+        {% for message in messages %}<li class="{{ message.tags }}">{{ message }}</li>{% endfor %}
+      </ul>
+    {% endif %}
+    {% block content %}{% endblock %}
+  </main>
+</body>
+</html>

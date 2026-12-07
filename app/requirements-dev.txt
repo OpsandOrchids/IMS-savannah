@@ -1,0 +1,5 @@
+# Development and CI dependencies (never installed into the runtime image).
+-r requirements.txt
+pytest>=8,<9
+pytest-django>=4.9,<5
+ruff>=0.8

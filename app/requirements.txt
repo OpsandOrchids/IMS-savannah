@@ -1,0 +1,7 @@
+# Runtime dependencies (installed into the container image).
+# Django 5.2 is the current LTS line.
+Django>=5.2,<5.3
+psycopg[binary]>=3.2,<4
+gunicorn>=23,<24
+whitenoise>=6.8,<7
+django-prometheus>=2.3,<3

@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{% block title %}Suppliers · Crafty Yarn IMS{% endblock %}
+{% block content %}
+  <h1>Suppliers</h1>
+  <div class="actions"><a class="button" href="{% url 'inventory:supplier_create' %}">New supplier</a></div>
+  <table>
+    <thead><tr><th>Name</th><th>Email</th><th>Phone</th><th class="num">Products</th><th></th></tr></thead>
+    <tbody>
+      {% for supplier in supplier_list %}
+        <tr>
+          <td>{{ supplier.name }}</td>
+          <td>{{ supplier.contact_email }}</td>
+          <td>{{ supplier.phone }}</td>
+          <td class="num">{{ supplier.product_count }}</td>
+          <td>
+            <a href="{% url 'inventory:supplier_update' supplier.pk %}">Edit</a> ·
+            <a href="{% url 'inventory:supplier_delete' supplier.pk %}">Delete</a>
+          </td>
+        </tr>
+      {% empty %}
+        <tr><td colspan="5" class="muted">No suppliers yet.</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+{% endblock %}

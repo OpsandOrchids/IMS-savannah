@@ -1,0 +1,37 @@
+{% extends "base.html" %}
+{% block title %}Products · Crafty Yarn IMS{% endblock %}
+{% block content %}
+  <h1>Products</h1>
+  <div class="actions">
+    <a class="button" href="{% url 'inventory:product_create' %}">New product</a>
+    <form method="get" class="inline">
+      <input type="search" name="q" value="{{ query }}" placeholder="Search SKU or name" aria-label="Search products">
+      <button class="secondary" type="submit">Search</button>
+    </form>
+  </div>
+  <table>
+    <thead>
+      <tr>
+        <th>SKU</th><th>Name</th><th>Category</th><th>Supplier</th><th>Weight</th><th>Colour</th>
+        <th class="num">On hand</th><th class="num">Reorder at</th><th class="num">Price</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for product in product_list %}
+        <tr>
+          <td><a href="{{ product.get_absolute_url }}">{{ product.sku }}</a></td>
+          <td>{{ product.name }}</td>
+          <td>{{ product.category }}</td>
+          <td>{{ product.supplier }}</td>
+          <td>{{ product.get_weight_display }}</td>
+          <td>{{ product.colour }}</td>
+          <td class="num">{{ product.quantity_on_hand }}{% if product.is_low_stock %} <span class="badge">low</span>{% endif %}</td>
+          <td class="num">{{ product.reorder_level }}</td>
+          <td class="num">{{ product.unit_price }}</td>
+        </tr>
+      {% empty %}
+        <tr><td colspan="9" class="muted">No products{% if query %} match “{{ query }}”{% endif %}.</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+{% endblock %}

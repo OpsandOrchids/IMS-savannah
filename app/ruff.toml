@@ -1,0 +1,23 @@
+target-version = "py312"
+line-length = 100
+src = ["."]
+extend-exclude = ["*/migrations/*", "staticfiles"]
+
+[lint]
+select = [
+    "E",   # pycodestyle errors
+    "W",   # pycodestyle warnings
+    "F",   # pyflakes
+    "I",   # isort
+    "B",   # bugbear
+    "UP",  # pyupgrade
+    "DJ",  # flake8-django
+    "SIM", # simplify
+]
+
+[lint.per-file-ignores]
+# Demo data rows are kept one product per line for readability.
+"inventory/management/commands/seed_demo_data.py" = ["E501"]
+
+[lint.isort]
+known-first-party = ["ims", "inventory"]

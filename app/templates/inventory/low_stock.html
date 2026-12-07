@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{% block title %}Low stock · Crafty Yarn IMS{% endblock %}
+{% block content %}
+  <h1>Low stock</h1>
+  <p class="muted">Products at or below their reorder level, largest shortfall first.</p>
+  <table>
+    <thead>
+      <tr><th>SKU</th><th>Name</th><th>Supplier</th><th class="num">On hand</th><th class="num">Reorder at</th><th class="num">Shortfall</th></tr>
+    </thead>
+    <tbody>
+      {% for product in products %}
+        <tr>
+          <td><a href="{{ product.get_absolute_url }}">{{ product.sku }}</a></td>
+          <td>{{ product.name }}</td>
+          <td>{{ product.supplier }}</td>
+          <td class="num">{{ product.quantity_on_hand }}</td>
+          <td class="num">{{ product.reorder_level }}</td>
+          <td class="num">{{ product.shortfall }}</td>
+        </tr>
+      {% empty %}
+        <tr><td colspan="6" class="muted">Nothing is at or below its reorder level.</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+{% endblock %}
