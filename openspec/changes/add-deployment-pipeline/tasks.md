@@ -6,7 +6,7 @@
 
 - [ ] 1.1 [operator] Create the GitHub repository, push `develop` and an initial `main`, set `develop` as the working branch; verify both branches exist on GitHub
 - [ ] 1.2 [operator] Create the `production` environment with deployment branches restricted to `main`; verify under Settings > Environments that the branch rule shows only `main`
-- [ ] 1.3 [operator] Add repository variables `AWS_REGION`, `AWS_DEPLOY_ROLE_ARN`, `EC2_INSTANCE_ID`, `ARTIFACT_BUCKET` from `terraform output`; verify no AWS access key exists in repository secrets
+- [ ] 1.3 [operator] Add `production` environment variables `AWS_REGION`, `AWS_DEPLOY_ROLE_ARN`, `EC2_INSTANCE_ID`, `ARTIFACT_BUCKET` from `terraform output`; verify no AWS access key exists in repository secrets
 - [ ] 1.4 [operator] Create a classic PAT with only `read:packages`, store it in `/ims/prod/ghcr_token` (plus `/ims/prod/ghcr_username`); verify from the host that `docker login ghcr.io` succeeds with those values
 
 ## 2. Workflow: test stage and branch gating

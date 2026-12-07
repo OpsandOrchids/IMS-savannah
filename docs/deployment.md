@@ -81,6 +81,8 @@ bundle share one identifier.
 ```
  1. remember the current release (/opt/ims/current)
  2. read /ims/prod/* -> <release>/.env (0600, root only)   missing parameter: stop, nothing changed
+    + secrets/* (0400, owned by the reading container's UID), alertmanager.yml rendered
+    + owners of /data/prometheus (65534) and /data/grafana (472)
  3. install the release's ims.conf, nginx -t              invalid: restore old file, stop
  4. docker login ghcr.io (PAT from Parameter Store)
  5. docker compose pull
@@ -137,8 +139,11 @@ gh workflow run pipeline --ref main -f sha=<full sha>     # with the GitHub CLI
 2. **Environment.** Settings > Environments > New environment `production` >
    Deployment branches and tags > *Selected branches and tags* > add `main`.
    Optionally add yourself as a required reviewer.
-3. **Variables** (Settings > Secrets and variables > Actions > Variables), from
-   `terraform output` in `infra/terraform`:
+3. **Environment variables** on `production` (Settings > Environments > `production` >
+   Environment variables), from `terraform output` in `infra/terraform`. Only the
+   deploy job reads them, and it runs in that environment, so they are visible only to
+   jobs that pass the environment's `main`-only rule. No repository variables are
+   needed.
 
    | Variable | Terraform output |
    |---|---|
@@ -150,7 +155,7 @@ gh workflow run pipeline --ref main -f sha=<full sha>     # with the GitHub CLI
    ```bash
    cd infra/terraform
    for v in aws_region:AWS_REGION deploy_role_arn:AWS_DEPLOY_ROLE_ARN instance_id:EC2_INSTANCE_ID artifacts_bucket:ARTIFACT_BUCKET; do
-     gh variable set "${v#*:}" --body "$(terraform output -raw "${v%%:*}")"
+     gh variable set "${v#*:}" --env production --body "$(terraform output -raw "${v%%:*}" | tr -d '\r')"
    done
    ```
    No AWS secret belongs in GitHub: the deploy role is assumed through OIDC.
@@ -246,4 +251,4 @@ forward.
 | host: login fails | expired or wrong `ghcr_token` |
 | host: `$'\r': command not found` | CRLF line endings in `deploy.sh`; see `.gitattributes` and run `git add --renormalize .` |
 | job stuck then times out | SSM agent offline; check Fleet Manager, or use SSH (runbook §2) |
-| `EC2_INSTANCE_ID` wrong after an instance replacement | update the variable from `terraform output -raw instance_id` |
+| `EC2_INSTANCE_ID` wrong after an instance replacement | update the `production` environment variable from `terraform output -raw instance_id` |

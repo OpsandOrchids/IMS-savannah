@@ -33,6 +33,6 @@ Deployments must be automatic, gated and repeatable: no image reaches production
 ## Impact
 
 - New: `.github/workflows/pipeline.yml`, `deploy/deploy.sh`, `docs/deployment.md`.
-- GitHub setup (done by the project owner): a repository with `develop` and `main`, a `production` environment restricted to `main`, repository variables `AWS_REGION`, `AWS_DEPLOY_ROLE_ARN`, `EC2_INSTANCE_ID`, `ARTIFACT_BUCKET` (from change 3 outputs).
+- GitHub setup (done by the project owner): a repository with `develop` and `main`, a `production` environment restricted to `main` holding the environment variables `AWS_REGION`, `AWS_DEPLOY_ROLE_ARN`, `EC2_INSTANCE_ID`, `ARTIFACT_BUCKET` (from change 3 outputs).
 - Relies on change 3's OIDC role, artifacts bucket, instance role and the `/ims/prod/*` parameters (including `ghcr_username`/`ghcr_token`, a classic PAT with `read:packages`).
 - Replaces the earlier GitLab-based deploy pattern; see design.md for the improvements carried over.

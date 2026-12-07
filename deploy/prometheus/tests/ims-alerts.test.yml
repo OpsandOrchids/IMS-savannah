@@ -1,0 +1,72 @@
+# Unit tests for ../rules/ims-alerts.yml, run in CI with `promtool test rules`.
+# Prometheus loads only rules/*.yml, so this file is never evaluated on the host.
+
+rule_files:
+  - ../rules/ims-alerts.yml
+
+evaluation_interval: 30s
+
+tests:
+  # The app stops answering /healthz through nginx: critical after 2 minutes.
+  - interval: 30s
+    input_series:
+      - series: 'probe_success{job="blackbox-healthz", instance="http://host.docker.internal/healthz", component="app"}'
+        values: "1 1 0x12"
+    alert_rule_test:
+      - eval_time: 30s # healthy
+        alertname: HealthcheckFailing
+        exp_alerts: []
+      - eval_time: 2m30s # failing for 1m30s: still pending
+        alertname: HealthcheckFailing
+        exp_alerts: []
+      - eval_time: 3m30s # failing for 2m30s: firing
+        alertname: HealthcheckFailing
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              component: app
+              job: blackbox-healthz
+              instance: http://host.docker.internal/healthz
+            exp_annotations:
+              summary: IMS health check is failing
+              description: GET http://host.docker.internal/healthz through host nginx has failed for 2 minutes. The app, nginx or the database is down.
+
+  # A short blip (one failed probe) never fires.
+  - interval: 30s
+    input_series:
+      - series: 'probe_success{job="blackbox-healthz", instance="http://host.docker.internal/healthz", component="app"}'
+        values: "1 1 0 1x10"
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: HealthcheckFailing
+        exp_alerts: []
+
+  # /data is 90% full and / is 50% full: only /data fires, after 10 minutes.
+  - interval: 1m
+    input_series:
+      - series: 'node_filesystem_avail_bytes{mountpoint="/data", fstype="ext4", device="/dev/nvme1n1", job="node", instance="node-exporter:9100", component="host"}'
+        values: "10x20"
+      - series: 'node_filesystem_size_bytes{mountpoint="/data", fstype="ext4", device="/dev/nvme1n1", job="node", instance="node-exporter:9100", component="host"}'
+        values: "100x20"
+      - series: 'node_filesystem_avail_bytes{mountpoint="/", fstype="ext4", device="/dev/root", job="node", instance="node-exporter:9100", component="host"}'
+        values: "50x20"
+      - series: 'node_filesystem_size_bytes{mountpoint="/", fstype="ext4", device="/dev/root", job="node", instance="node-exporter:9100", component="host"}'
+        values: "100x20"
+    alert_rule_test:
+      - eval_time: 5m # over 80% but not yet for 10 minutes
+        alertname: DiskFilling
+        exp_alerts: []
+      - eval_time: 11m
+        alertname: DiskFilling
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              component: host
+              job: node
+              instance: node-exporter:9100
+              mountpoint: /data
+              fstype: ext4
+              device: /dev/nvme1n1
+            exp_annotations:
+              summary: Disk /data is more than 80% full
+              description: /data is 90% full.

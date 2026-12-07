@@ -47,7 +47,7 @@ variable "create_github_oidc_provider" {
 }
 
 variable "alert_email" {
-  description = "Email address for the budget alert (and, in change 5, monitoring alerts)."
+  description = "Email address for the budget alert and monitoring alerts; verified as the SES sender and recipient."
   type        = string
 
   validation {

@@ -29,6 +29,8 @@ Monitoring runs on the same t3.small as the workload, within the memory budget s
    +--> alertmanager:9093 (internal only) --> SES SMTP :587 --> alert email
  grafana (127.0.0.1:3000, 192M, data on /data/grafana, provisioned from deploy/grafana/)
 ```
+The app runs 2 gunicorn workers, and a scrape reaches only one of them, so `app/gunicorn.conf.py` enables prometheus_client's multiprocess mode: the master's `on_starting` hook creates an empty `/dev/shm/prometheus-multiproc` and sets `PROMETHEUS_MULTIPROC_DIR` (inherited by the workers), `child_exit` marks exited workers dead, and django-prometheus's `/metrics` then sums all workers' files. It is set in the gunicorn master rather than the image so `manage.py` commands (including the deploy's `migrate`) keep the normal registry.
+
 nginx runs on the host (change 2 D3), so the blackbox container reaches it via `extra_hosts: ["host.docker.internal:host-gateway"]`. The probe therefore exercises the full public path (host nginx, loopback-published app, database) and catches web server misconfiguration that scraping `app:8000` on the compose network would miss. Host nginx listens on all interfaces on port 80, including the Docker bridge gateway, so no extra nginx configuration is needed. Host nginx itself is not scraped (no exporter); its failures show up through this probe. *Alternative:* Grafana unified alerting instead of Alertmanager. Rejected: rules as files in Prometheus are the standard, reviewable and checkable with `promtool`.
 
 ### D2. Alert rules (`deploy/prometheus/rules/*.yml`)
@@ -48,13 +50,15 @@ nginx runs on the host (change 2 D3), so the blackbox container reaches it via `
 CPU alerting on a burstable t3 is a credit-exhaustion early warning; `node_cpu` shows steal time when credits run out.
 
 ### D3. Alertmanager routing
-`group_by: [alertname, instance]`, `group_wait 30s`, `group_interval 5m`; critical `repeat_interval 4h`, warning `12h`; `send_resolved: true`. An inhibit rule mutes `warning` while a `critical` with the same `instance` fires.
+`group_by: [alertname, instance]`, `group_wait 30s`, `group_interval 5m`; critical `repeat_interval 4h`, warning `12h`; `send_resolved: true`. An inhibit rule mutes `warning` while a `critical` with the same `component` fires. *Why `component`, not `instance`:* the alerts that belong together don't share an `instance` (HealthcheckFailing's instance is the probed URL, High5xxRate aggregates over the app target), so every scrape target carries a `component` label (app, db, host, containers, monitoring) that alerts inherit.
+
+All monitoring services sit in the compose profile `monitoring`, which `deploy.sh` enables with `COMPOSE_PROFILES=monitoring` in the rendered `.env`. A local `docker compose up` keeps starting only db and app, without the host-rendered secrets the monitoring services need.
 
 ### D4. SES SMTP credentials
 Terraform creates an `aws_sesv2_email_identity` for `var.alert_email` (verification link clicked once) and an IAM user `ims-alertmanager-smtp` whose only permission is `ses:SendRawEmail` with the `ses:FromAddress` condition set to the alert address. The operator creates its access key with the CLI and converts it to an SMTP password with AWS's documented signing algorithm (a short script `infra/scripts/ses-smtp-password.py`), then stores both under `/ims/prod/smtp_*`. *Alternative:* `aws_iam_access_key` in Terraform, which exposes `ses_smtp_password_v4`. Rejected: that puts the credential in Terraform state, breaking the "no secrets in state" rule from change 3. While in the SES sandbox, sender and recipient are the same verified address, which is enough for alerts.
 
 ### D5. Rendering Alertmanager config on the host
-Alertmanager does not expand environment variables in its config. The bundle ships `alertmanager.yml.tmpl` containing `${ALERT_EMAIL}`, `${SMTP_USERNAME}` and `${AWS_REGION}`. `deploy.sh` renders it with `envsubst` (restricted to those variable names) into the release directory and writes the password to `secrets/smtp_password` (0600), which Alertmanager reads via `smtp_auth_password_file`. Grafana's admin password goes in through `GF_SECURITY_ADMIN_PASSWORD__FILE`; anonymous access and sign-up are disabled.
+Alertmanager does not expand environment variables in its config. The bundle ships `alertmanager.yml.tmpl` containing `${ALERT_EMAIL}`, `${SMTP_USERNAME}` and `${AWS_REGION}`. `deploy.sh` renders it into the release directory, replacing only those three names (with bash string replacement after strict pattern checks on each value, so the host needs no `gettext-base`; CI renders with restricted `envsubst`), and writes the password to `secrets/smtp_password`, which Alertmanager reads via `smtp_auth_password_file`. Both files are mode 0400 and owned by the container's UID (65534), since root-only files would be unreadable inside the container. Grafana's admin password goes in through `GF_SECURITY_ADMIN_PASSWORD__FILE`; anonymous access and sign-up are disabled.
 
 ### D6. Persistence and ownership
 `/data/prometheus` and `/data/grafana` on the EBS volume. cloud-init (change 3) creates them; `deploy.sh` sets ownership to the container UIDs (Prometheus 65534, Grafana 472) on every deploy, which is idempotent.

@@ -89,7 +89,7 @@ role can read only this path.
 | `/ims/prod/ghcr_username` | your GitHub username | `docker login ghcr.io` on the host |
 | `/ims/prod/ghcr_token` | GitHub PAT (classic) with only `read:packages` | `docker login ghcr.io` on the host |
 | `/ims/prod/alert_email` | the alert address | Alertmanager (change 5) |
-| `/ims/prod/smtp_username`, `/ims/prod/smtp_password` | SES SMTP credentials | Alertmanager; created in change 5 |
+| `/ims/prod/smtp_username`, `/ims/prod/smtp_password` | SES SMTP credentials | Alertmanager; created in §1.6 |
 
 ```bash
 put_param() {   # usage: put_param <name> <value>
@@ -118,13 +118,77 @@ MSYS_NO_PATHCONV=1 aws ssm get-parameters-by-path --path /ims/prod/ --query 'Par
 
 ### 1.5 Hand the outputs to the pipeline (change 4)
 
-| Terraform output | GitHub repository variable |
+| Terraform output | `production` environment variable (GitHub) |
 |---|---|
 | `aws_region` | `AWS_REGION` |
 | `instance_id` | `EC2_INSTANCE_ID` |
 | `artifacts_bucket` | `ARTIFACT_BUCKET` |
 | `deploy_role_arn` | `AWS_DEPLOY_ROLE_ARN` |
-| `public_ip` | used for the post-deploy smoke test and `DJANGO_ALLOWED_HOSTS` |
+
+These four are all the pipeline reads. `public_ip` is **not** a GitHub variable:
+`deploy.sh` reads the instance's public IP from instance metadata on every deploy and
+puts it into `DJANGO_ALLOWED_HOSTS` and `DJANGO_CSRF_TRUSTED_ORIGINS`. You use
+`public_ip` yourself to open the app and for the `curl` checks after a deploy.
+
+### 1.6 SES alert email (change 5)
+
+Alertmanager sends email through Amazon SES SMTP on port 587 as the IAM user
+`ims-alertmanager-smtp`. That user may only send from `alert_email`. Terraform creates
+the user and the SES identity but never its access key, which would otherwise be
+stored in the state.
+
+1. **Verify the address.** `terraform apply` creates the SES identity, and AWS sends a
+   verification email to `alert_email`. Click the link, then check:
+   ```bash
+   aws sesv2 get-email-identity --email-identity you@example.com \
+     --query '[VerifiedForSendingStatus,VerificationStatus]'      # [true, "SUCCESS"]
+   ```
+   While the account is in the SES sandbox, mail can only go to verified addresses.
+   Alerts are sent from and to this one address, so the sandbox is enough.
+2. **Create the SMTP credentials** (Git Bash, from `infra/terraform`; `put_param` is
+   defined in §1.4). The secret key goes straight into the password derivation and
+   is never printed:
+   ```bash
+   SMTP_USER=$(terraform output -raw alertmanager_smtp_user | tr -d '\r')
+   REGION=$(terraform output -raw aws_region | tr -d '\r')
+   read -r KEY_ID KEY_SECRET < <(aws iam create-access-key --user-name "$SMTP_USER" \
+     --query 'AccessKey.[AccessKeyId,SecretAccessKey]' --output text | tr -d '\r')
+   put_param smtp_username "$KEY_ID"
+   put_param smtp_password "$(printf '%s' "$KEY_SECRET" | python ../scripts/ses-smtp-password.py "$REGION")"
+   unset KEY_ID KEY_SECRET
+   ```
+   The SMTP username is the access key ID; the password is derived from the secret
+   key for one region. `alert_email` (§1.4) must hold the verified address.
+3. **Check that SES accepts them**, from an SSM session on the host (it sends one
+   email to the alert address):
+   ```bash
+   sudo python3 - us-east-1 <<'PY'
+   import smtplib, subprocess, sys
+   from email.message import EmailMessage
+   region = sys.argv[1]
+   def param(name):
+       return subprocess.check_output(["aws", "ssm", "get-parameter", "--region", region,
+           "--name", f"/ims/prod/{name}", "--with-decryption",
+           "--query", "Parameter.Value", "--output", "text"], text=True).strip()
+   to = param("alert_email")
+   msg = EmailMessage()
+   msg["From"], msg["To"], msg["Subject"] = to, to, "IMS: SES SMTP check"
+   msg.set_content("SES accepted the Alertmanager credentials.")
+   with smtplib.SMTP(f"email-smtp.{region}.amazonaws.com", 587, timeout=20) as s:
+       s.starttls()
+       s.login(param("smtp_username"), param("smtp_password"))
+       s.send_message(msg)
+   print("sent to", to)
+   PY
+   ```
+   Replace `us-east-1` with your region. `535 Authentication Credentials Invalid`
+   means the password was derived for another region or from the wrong key.
+
+**Rotating the SMTP credentials:** create a new key as in step 2, store both
+parameters, redeploy (re-run the latest pipeline deploy), confirm a test alert
+arrives (docs/monitoring.md), then delete the old key with
+`aws iam delete-access-key --user-name ims-alertmanager-smtp --access-key-id <old id>`.
+An IAM user can have at most two keys.
 
 ## 2. Access
 
@@ -132,7 +196,8 @@ MSYS_NO_PATHCONV=1 aws ssm get-parameters-by-path --path /ims/prod/ --query 'Par
 |---|---|---|
 | SSM shell (primary) | `$(terraform output -raw ssm_shell_command)` | No inbound port; IAM-authorised and logged |
 | SSH (backup) | `$(terraform output -raw ssh_command)` | Only from `admin_cidr`, key only, user `ubuntu` |
-| Grafana (change 5) | `eval "$(terraform output -raw grafana_port_forward_command)"`, then http://localhost:3000 | Port 3000 is bound to the host's loopback and never opened in the security group |
+| Grafana | `eval "$(terraform output -raw grafana_port_forward_command)"`, then http://localhost:3000 | Port 3000 is bound to the host's loopback and never opened in the security group; login in [monitoring.md](monitoring.md#access-ssm-port-forwarding) |
+| Prometheus | `eval "$(terraform output -raw prometheus_port_forward_command)"`, then http://localhost:9090 | Loopback only, like Grafana |
 
 Your IAM identity needs `ssm:StartSession` on the instance and on the
 `AWS-StartPortForwardingSession` document (an administrator already has both).

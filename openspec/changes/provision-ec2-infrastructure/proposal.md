@@ -35,5 +35,5 @@ The containerised stack needs a host, and the host must be reproducible, least-p
 
 - New: `infra/bootstrap/`, `infra/terraform/`, `infra/cloud-init/`, `docs/runbook.md`.
 - Requires an AWS account and credentials on the admin's machine for `terraform apply`.
-- Terraform outputs (instance ID, public IP, artifact bucket, deploy role ARN) become GitHub repository variables in change 4.
+- Terraform outputs (instance ID, public IP, artifact bucket, deploy role ARN) become GitHub `production` environment variables in change 4.
 - Change 5 adds SES and IAM resources to this Terraform root.

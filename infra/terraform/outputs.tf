@@ -43,6 +43,16 @@ output "ssm_shell_command" {
   value       = "aws ssm start-session --region ${var.aws_region} --target ${aws_instance.app.id}"
 }
 
+output "alertmanager_smtp_user" {
+  description = "IAM user whose access key becomes the SES SMTP credentials (docs/runbook.md, SES alert email)."
+  value       = aws_iam_user.alertmanager_smtp.name
+}
+
+output "prometheus_port_forward_command" {
+  description = "Forwards localhost:9090 to Prometheus on the host's loopback; then open http://localhost:9090."
+  value       = "aws ssm start-session --region ${var.aws_region} --target ${aws_instance.app.id} --document-name AWS-StartPortForwardingSession --parameters '{\"portNumber\":[\"9090\"],\"localPortNumber\":[\"9090\"]}'"
+}
+
 output "grafana_port_forward_command" {
   description = "Forwards localhost:3000 to Grafana on the host's loopback; then open http://localhost:3000."
   value       = "aws ssm start-session --region ${var.aws_region} --target ${aws_instance.app.id} --document-name AWS-StartPortForwardingSession --parameters '{\"portNumber\":[\"3000\"],\"localPortNumber\":[\"3000\"]}'"

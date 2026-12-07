@@ -124,7 +124,7 @@ exec bash "$D/deploy.sh" <sha>
 All steps are run by the project owner.
 
 1. Create the GitHub repository; push `develop` (and an initial `main`). Create the `production` environment with deployment branches restricted to `main` (optionally with required reviewers).
-2. Add repository variables from `terraform output`.
+2. Add `production` environment variables from `terraform output` (only the deploy job, which runs in that environment, reads them).
 3. Create the GHCR PAT (`read:packages`) and store it in `/ims/prod/ghcr_token`.
 4. **On `develop`:** the pipeline runs only the test stage. There is no manual deploy: the pipeline is the only way a release reaches the host, and `deploy.sh` accepts only a full 40-character commit SHA as the release tag.
 5. **Merge to `main`:** the first pipeline deploy happens here; GHCR creates the `ims` package on the first push. Verify the full pipeline, serialisation and the `workflow_dispatch` rollback from `main`.

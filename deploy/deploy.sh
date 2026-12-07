@@ -10,7 +10,8 @@
 #
 # Flow (docs/deployment.md):
 #   1 remember the current release        6 migrate with the new image
-#   2 render .env from Parameter Store    7 start the new containers, reload nginx
+#   2 render .env, secret files and the   7 start the new containers, reload nginx
+#     Alertmanager config from SSM
 #   3 install + validate the nginx site   8 health check through nginx on port 80
 #   4 log in to GHCR                       9 healthy: point `current` at it and prune
 #   5 pull the images                        unhealthy: restore the previous release
@@ -35,10 +36,22 @@ readonly HEALTH_ATTEMPTS=12                  # 12 x 5 s = 60 s
 readonly HEALTH_INTERVAL=5
 
 # Parameters every release needs (names under /ims/prod/).
-readonly REQUIRED_PARAMS=(django_secret_key db_password ghcr_username ghcr_token)
+readonly REQUIRED_PARAMS=(django_secret_key db_password ghcr_username ghcr_token
+  alert_email smtp_username)
 # Parameters written as files under <release>/secrets/ for services that read secrets
-# from files. Change 5 (monitoring) adds its entries here.
-readonly SECRET_FILES=()
+# from files, each readable only by the UID its container runs as (secret_owner).
+readonly SECRET_FILES=(grafana_admin_password smtp_password)
+
+# Container UIDs: Prometheus and Alertmanager run as nobody, Grafana as grafana.
+readonly UID_NOBODY=65534
+readonly UID_GRAFANA=472
+secret_owner() {
+  case "$1" in
+    grafana_admin_password) echo "$UID_GRAFANA" ;;
+    smtp_password) echo "$UID_NOBODY" ;;
+    *) return 1 ;;
+  esac
+}
 
 # --------------------------------------------------------------------------------------
 # Arguments
@@ -200,6 +213,7 @@ imds() {
   curl -fsS -H "X-aws-ec2-metadata-token: $token" "http://169.254.169.254/latest/meta-data/$1"
 }
 PUBLIC_IP=$(imds public-ipv4)
+AWS_REGION=$(imds placement/region)
 
 log "rendering $RELEASE_DIR/.env"
 ENV_FILE=$RELEASE_DIR/.env
@@ -220,13 +234,59 @@ install -m 0600 /dev/null "$ENV_FILE"
   env_line POSTGRES_USER ims
   env_line POSTGRES_PASSWORD "$(param db_password)"
   env_line GUNICORN_WORKERS 2
+  # Starts the monitoring services too (they are in a compose profile).
+  env_line COMPOSE_PROFILES monitoring
 } >"$ENV_FILE"
 
+# Secret files: no trailing newline, mode 0400, owned by the reading container's UID.
+# Containers see only the bind-mounted file, not the 0700 directory around it.
 install -d -m 0700 "$RELEASE_DIR/secrets"
 for name in "${SECRET_FILES[@]}"; do
-  install -m 0600 /dev/null "$RELEASE_DIR/secrets/$name"
-  param "$name" >"$RELEASE_DIR/secrets/$name"
+  owner=$(secret_owner "$name")
+  install -m 0400 -o "$owner" -g "$owner" /dev/null "$RELEASE_DIR/secrets/$name"
+  printf '%s' "$(param "$name")" >"$RELEASE_DIR/secrets/$name"
 done
+
+# Alertmanager does not expand variables in its config, so render the template here.
+# Only these three placeholders are replaced, and each value must match a strict
+# pattern first, so nothing in a parameter can change the YAML's structure.
+# shellcheck disable=SC2016 # the single-quoted ${...} are literal placeholder names
+render_alertmanager() {
+  local template=$RELEASE_DIR/alertmanager/alertmanager.yml.tmpl
+  local out=$RELEASE_DIR/alertmanager/alertmanager.yml
+  local alert_email smtp_username text
+  alert_email=$(param alert_email)
+  smtp_username=$(param smtp_username)
+  if ! [[ $alert_email =~ ^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$ ]]; then
+    log "ERROR: /ims/prod/alert_email is not a plain email address"
+    exit 1
+  fi
+  if ! [[ $smtp_username =~ ^[A-Z0-9]{16,128}$ ]]; then
+    log "ERROR: /ims/prod/smtp_username is not an access key ID"
+    exit 1
+  fi
+  if ! [[ $AWS_REGION =~ ^[a-z]{2}(-[a-z]+)+-[0-9]$ ]]; then
+    log "ERROR: unexpected region from instance metadata: $AWS_REGION"
+    exit 1
+  fi
+  text=$(<"$template")
+  text=${text//'${ALERT_EMAIL}'/"$alert_email"}
+  text=${text//'${SMTP_USERNAME}'/"$smtp_username"}
+  text=${text//'${AWS_REGION}'/"$AWS_REGION"}
+  if [[ $text == *'${'* ]]; then
+    log "ERROR: $template has a placeholder deploy.sh does not know"
+    exit 1
+  fi
+  install -m 0400 -o "$UID_NOBODY" -g "$UID_NOBODY" /dev/null "$out"
+  printf '%s\n' "$text" >"$out"
+}
+log "rendering the Alertmanager configuration"
+render_alertmanager
+
+# Persistent monitoring data on the EBS volume (cloud-init creates the directories);
+# the owner must match the container UID. Idempotent.
+install -d -m 0750 -o "$UID_NOBODY" -g "$UID_NOBODY" /data/prometheus
+install -d -m 0750 -o "$UID_GRAFANA" -g "$UID_GRAFANA" /data/grafana
 
 # --------------------------------------------------------------------------------------
 # 3. nginx: install the release's site config and validate it before anything else
