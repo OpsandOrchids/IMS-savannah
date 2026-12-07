@@ -35,6 +35,7 @@ Prometheus, Grafana and Alertmanager with email alerts through Amazon SES.
 | `deploy/` | Deployment bundle: compose file, nginx site config, deploy script, monitoring config | 2, 4, 5 |
 | `infra/` | Terraform (state bootstrap + main stack) and cloud-init | 3, 5 |
 | `.github/workflows/` | The pipeline | 4 |
+| `scripts/` | SSM deploy sender called by the pipeline's deploy job | 4 |
 | `docs/` | Architecture, runbook, deployment and monitoring guides | all |
 | `openspec/` | Specs, designs and task lists for each change | all |
 

@@ -1,0 +1,299 @@
+# Crafty Yarn IMS delivery pipeline (docs/deployment.md).
+#
+#   develop push, PR to main  ->  test
+#   main push (merge)         ->  test -> build -> scan -> deploy
+#   manual run on main (sha)  ->                           deploy   (rollback / redeploy)
+#
+# Only `main` ships: build, scan and deploy are gated on refs/heads/main, the
+# `production` environment accepts main only, and the AWS role trusts only that
+# environment. AWS access is keyless (OIDC); secrets stay in SSM Parameter Store.
+
+name: pipeline
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: Full 40-character commit SHA to deploy (it must have a scanned-<sha> image)
+        required: true
+        type: string
+
+# Least privilege by default; jobs widen only what they need.
+permissions:
+  contents: read
+
+env:
+  # Bump to the current Trivy release when you touch this file.
+  TRIVY_IMAGE: aquasec/trivy:0.58.1
+
+jobs:
+  # ------------------------------------------------------------------------------------
+  # 1. Test: app checks and deployment-bundle validation
+  # ------------------------------------------------------------------------------------
+  test:
+    name: test
+    if: github.event_name != 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: ims
+          POSTGRES_USER: ims
+          POSTGRES_PASSWORD: ims-ci-password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U ims -d ims"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    # Same values as app/.env.example; nothing here is a secret.
+    env:
+      DJANGO_ENV_FILE: /nonexistent
+      DJANGO_DEBUG: "true"
+      DJANGO_SECRET_KEY: ci-only-not-a-secret
+      DJANGO_ALLOWED_HOSTS: localhost,127.0.0.1
+      DJANGO_SECURE_COOKIES: "false"
+      POSTGRES_HOST: localhost
+      POSTGRES_PORT: "5432"
+      POSTGRES_DB: ims
+      POSTGRES_USER: ims
+      POSTGRES_PASSWORD: ims-ci-password
+
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12" # the version the image uses
+          cache: pip
+          cache-dependency-path: app/requirements*.txt
+
+      - name: Install dependencies
+        working-directory: app
+        run: pip install -r requirements-dev.txt
+
+      - name: Lint (ruff)
+        working-directory: app
+        run: ruff check .
+
+      - name: Django system checks
+        working-directory: app
+        run: python manage.py check
+
+      - name: No missing migrations
+        working-directory: app
+        run: python manage.py makemigrations --check --dry-run
+
+      - name: Tests (pytest against PostgreSQL)
+        working-directory: app
+        run: pytest
+
+      - name: Compose file is valid
+        run: docker compose -f deploy/docker-compose.yml --env-file deploy/.env.example config --quiet
+
+      - name: Shell scripts pass shellcheck
+        run: shellcheck deploy/deploy.sh scripts/*.sh
+
+      - name: nginx site config passes nginx -t
+        run: >-
+          docker run --rm
+          -v "$PWD/deploy/nginx/ims.conf:/etc/nginx/conf.d/default.conf:ro"
+          nginx:stable nginx -t
+
+  # ------------------------------------------------------------------------------------
+  # 2. Build & push ghcr.io/<owner>/ims:<sha> (main only)
+  # ------------------------------------------------------------------------------------
+  build:
+    name: build & push
+    needs: test
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      image: ${{ steps.image.outputs.name }}
+      digest: ${{ steps.push.outputs.digest }}
+
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Image name (GHCR requires lowercase)
+        id: image
+        run: echo "name=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/ims" >> "$GITHUB_OUTPUT"
+
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push
+        id: push
+        uses: docker/build-push-action@v6
+        with:
+          context: app
+          push: true
+          tags: ${{ steps.image.outputs.name }}:${{ github.sha }}
+          build-args: GIT_SHA=${{ github.sha }}
+          labels: org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+          # A plain image manifest: scanned-<sha> and <sha> then show one identical digest.
+          provenance: false
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  # ------------------------------------------------------------------------------------
+  # 3. Scan the exact digest just built; on pass tag it scanned-<sha> and scanned
+  # ------------------------------------------------------------------------------------
+  scan:
+    name: trivy scan
+    needs: build
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write
+    env:
+      IMAGE: ${{ needs.build.outputs.image }}
+      DIGEST: ${{ needs.build.outputs.digest }}
+
+    steps:
+      - uses: actions/checkout@v5 # for .trivyignore
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Trivy (fixable HIGH and CRITICAL fail the pipeline)
+        env:
+          TRIVY_USERNAME: ${{ github.actor }}
+          TRIVY_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set +e
+          docker run --rm \
+            -e TRIVY_USERNAME -e TRIVY_PASSWORD \
+            -v "$PWD:/work" -w /work \
+            "$TRIVY_IMAGE" image \
+            --severity HIGH,CRITICAL \
+            --ignore-unfixed \
+            --ignorefile .trivyignore \
+            --exit-code 1 \
+            --format table --output trivy-report.txt \
+            "$IMAGE@$DIGEST"
+          rc=$?
+          set -e
+          cat trivy-report.txt || true
+          exit "$rc"
+
+      - name: Upload the scan report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: trivy-report-${{ github.sha }}
+          path: trivy-report.txt
+          if-no-files-found: ignore
+
+      - name: Promote (retag the same digest, no rebuild)
+        run: >-
+          docker buildx imagetools create
+          --tag "$IMAGE:scanned-$GITHUB_SHA"
+          --tag "$IMAGE:scanned"
+          "$IMAGE@$DIGEST"
+
+  # ------------------------------------------------------------------------------------
+  # 4. Deploy through SSM (main push after a clean scan, or a manual run on main)
+  # ------------------------------------------------------------------------------------
+  deploy:
+    name: deploy
+    needs: scan
+    # !cancelled() lets a manual run deploy while test/build/scan are skipped; the
+    # explicit result check keeps a push from deploying after a failed or skipped scan.
+    if: >-
+      !cancelled() && github.ref == 'refs/heads/main' &&
+      ((github.event_name == 'push' && needs.scan.result == 'success') ||
+       github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    environment: production
+    concurrency:
+      group: deploy-prod
+      cancel-in-progress: false # a newer deploy waits; a running deploy is never cut off
+    permissions:
+      contents: read
+      packages: read # check the scanned-<sha> tag of the private image
+      id-token: write # OIDC token for the AWS deploy role
+    env:
+      AWS_REGION: ${{ vars.AWS_REGION }}
+      ARTIFACT_BUCKET: ${{ vars.ARTIFACT_BUCKET }}
+      EC2_INSTANCE_ID: ${{ vars.EC2_INSTANCE_ID }}
+
+    steps:
+      - name: Resolve the release
+        id: release
+        env:
+          EVENT: ${{ github.event_name }}
+          INPUT_SHA: ${{ inputs.sha }}
+        run: |
+          if [ "$EVENT" = workflow_dispatch ]; then sha=$INPUT_SHA; else sha=$GITHUB_SHA; fi
+          sha=$(printf '%s' "$sha" | tr -d '[:space:]' | tr '[:upper:]' '[:lower:]')
+          if ! [[ $sha =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::Expected a full 40-character commit SHA, got '$sha'"
+            exit 1
+          fi
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          echo "image=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/ims" >> "$GITHUB_OUTPUT"
+
+      # The bundle always comes from the deployed commit, so a rollback never depends
+      # on the 30-day expiry of old bundles in S3.
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ steps.release.outputs.sha }}
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Only scanned images deploy
+        env:
+          IMAGE: ${{ steps.release.outputs.image }}
+          SHA: ${{ steps.release.outputs.sha }}
+        run: |
+          if ! docker buildx imagetools inspect "$IMAGE:scanned-$SHA" >/dev/null; then
+            echo "::error::$IMAGE:scanned-$SHA does not exist: this commit was never built and scanned on main"
+            exit 1
+          fi
+          echo "$IMAGE:scanned-$SHA exists"
+
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+          role-session-name: ims-deploy-${{ github.run_id }}
+
+      - name: Package the bundle (deploy/)
+        run: >-
+          tar -C deploy --exclude=./.env --exclude=./.data --exclude=./secrets
+          -czf "$RUNNER_TEMP/bundle.tar.gz" .
+
+      - name: Deploy through SSM
+        env:
+          IMAGE: ${{ steps.release.outputs.image }}
+          SHA: ${{ steps.release.outputs.sha }}
+        run: bash scripts/ssm-deploy.sh "$SHA" "$IMAGE" "$RUNNER_TEMP/bundle.tar.gz"

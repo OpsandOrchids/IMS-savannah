@@ -1,6 +1,6 @@
 # Tasks
 
-> Tasks marked **[operator]** are run by the project owner: Terraform and AWS commands, sessions on the instance, commits, merges and pipeline runs. The implementer writes files only. "Verify" steps in unmarked tasks are also run by the operator. Work happens on `develop`; on-instance checks before the merge use `scripts/manual-deploy.sh` from change 4, and group 6 runs after the merge to `main`.
+> Tasks marked **[operator]** are run by the project owner: Terraform and AWS commands, sessions on the instance, commits, merges and pipeline runs. The implementer writes files only. "Verify" steps in unmarked tasks are also run by the operator. Work happens on `develop`; the pipeline is the only deploy path, so the on-instance checks in group 6 run after the merge to `main`.
 
 ## 1. SES and credentials
 
@@ -30,11 +30,10 @@
 - [ ] 5.2 [operator] Push to `develop`; verify the test stage passes, then push a broken PromQL expression and verify it fails
 - [ ] 5.3 Write `docs/monitoring.md` (architecture, access via SSM port forwarding, alert catalogue, test-alert command, memory budget, and the accepted risks with their production fixes)
 
-## 6. Verification on the instance
+## 6. Verification on the instance (after merge to main)
 
-- [ ] 6.1 [operator] Deploy the bundle (manual deploy before the merge, pipeline after); verify through SSM port forwarding that every Prometheus target is up and `docker stats` shows the budgeted limits
+- [ ] 6.1 [operator] Commit to `develop`, merge to `main` and let the pipeline deploy the full stack; verify through SSM port forwarding that every Prometheus target is up and `docker stats` shows the budgeted limits
 - [ ] 6.2 [operator] Verify Grafana: login through port forwarding works, anonymous access shows nothing, all four dashboards show data; ports 3000 and 9090 are unreachable from the internet
 - [ ] 6.3 [operator] Post a test alert to Alertmanager's API from the host (documented command); verify the firing email and, after expiry, the resolved email
 - [ ] 6.4 [operator] Stop the app container; verify the HealthcheckFailing email arrives within about 3 minutes and the resolved email after restarting it. Repeat with `systemctl stop nginx` to confirm the probe covers host nginx
-- [ ] 6.5 [operator] Deploy a new release; verify earlier metrics are still queryable and dashboards are unchanged
-- [ ] 6.6 [operator] Commit to `develop`; after all changes are verified, merge to `main` and confirm the pipeline deploys the full stack
+- [ ] 6.5 [operator] Merge another release through the pipeline; verify earlier metrics are still queryable and dashboards are unchanged
