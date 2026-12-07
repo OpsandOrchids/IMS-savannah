@@ -1,0 +1,84 @@
+# Crafty Yarn IMS container stack. One file for local and production use:
+#
+#   local:      cp .env.example .env && docker compose up --build
+#               (builds ims:local from ../app; data in ./.data)
+#   production: deploy.sh (change 4) sets IMAGE_REGISTRY=ghcr.io/<owner>/ims,
+#               IMAGE_TAG=<git sha>, DATA_DIR=/data, then runs
+#               `docker compose pull && docker compose up -d --no-build`
+#
+# nginx is NOT part of this stack: it runs on the host and proxies to 127.0.0.1:8000.
+# Ports are published on loopback only, because Docker's own iptables rules bypass
+# host firewalls. Memory limits follow the budget in deploy/README.md; change 5 adds
+# the monitoring services within the same budget.
+#
+# All relative paths resolve against this directory, so the bundle runs from any
+# extraction directory (/opt/ims/releases/<sha>/ on the host).
+
+name: ims
+
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    command:
+      - postgres
+      - -c
+      - shared_buffers=96MB
+      - -c
+      - max_connections=30
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:?POSTGRES_DB is required}
+      POSTGRES_USER: ${POSTGRES_USER:?POSTGRES_USER is required}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
+    volumes:
+      # /data/postgres on the host is the dedicated EBS volume (change 3).
+      - ${DATA_DIR:-./.data}/postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+    # No ports: the database is reachable only on the ims network.
+    networks: [ims]
+    mem_limit: 384m
+    logging: *default-logging
+
+  app:
+    image: ${IMAGE_REGISTRY:-ims}:${IMAGE_TAG:-local}
+    build:
+      context: ../app    # local builds only; the host runs `up --no-build`
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:?DJANGO_SECRET_KEY is required}
+      DJANGO_DEBUG: ${DJANGO_DEBUG:-false}
+      DJANGO_ALLOWED_HOSTS: ${DJANGO_ALLOWED_HOSTS:?DJANGO_ALLOWED_HOSTS is required}
+      DJANGO_CSRF_TRUSTED_ORIGINS: ${DJANGO_CSRF_TRUSTED_ORIGINS:-}
+      DJANGO_SECURE_COOKIES: ${DJANGO_SECURE_COOKIES:-false}
+      DJANGO_LOG_LEVEL: ${DJANGO_LOG_LEVEL:-INFO}
+      DJANGO_TIME_ZONE: ${DJANGO_TIME_ZONE:-UTC}
+      POSTGRES_HOST: db
+      POSTGRES_PORT: "5432"
+      POSTGRES_DB: ${POSTGRES_DB:?POSTGRES_DB is required}
+      POSTGRES_USER: ${POSTGRES_USER:?POSTGRES_USER is required}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
+      GUNICORN_WORKERS: ${GUNICORN_WORKERS:-2}
+    # Host nginx proxies here. Loopback only: unreachable from outside the host.
+    ports:
+      - "127.0.0.1:8000:8000"
+    # The health check (GET /healthz) is defined in app/Dockerfile.
+    networks: [ims]
+    mem_limit: 384m
+    logging: *default-logging
+
+networks:
+  ims: {}

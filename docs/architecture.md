@@ -77,7 +77,7 @@ Prometheus, Grafana and Alertmanager with email alerts through Amazon SES.
 | `POSTGRES_DB` | yes | `ims` | |
 | `POSTGRES_USER` | yes | `ims` | |
 | `POSTGRES_PASSWORD` | yes | `ims` | |
-| `GUNICORN_WORKERS` | no | `2` | Read by the container command (change 2) |
+| `GUNICORN_WORKERS` | no | `2` | Read by `app/gunicorn.conf.py` in the container |
 
 `/healthz` and `/metrics` are answered by middleware ahead of host validation, so the
 deploy gate (`127.0.0.1`), the blackbox probe (`host.docker.internal`) and Prometheus
