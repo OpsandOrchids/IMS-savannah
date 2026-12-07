@@ -1,0 +1,5 @@
+# Copy to backend.hcl (git-ignored) using the bootstrap root's output:
+#   cd infra/bootstrap && terraform output -raw backend_config > ../terraform/backend.hcl
+# Then: cd ../terraform && terraform init -backend-config=backend.hcl
+bucket = "ims-tfstate-<account-id>-us-east-1"
+region = "us-east-1"

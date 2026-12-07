@@ -27,6 +27,8 @@ crash.*.log
 *.tfvars
 *.tfvars.json
 !*.tfvars.example
+# Backend settings for infra/terraform (bucket name includes the account ID)
+infra/terraform/backend.hcl
 override.tf
 override.tf.json
 *_override.tf
