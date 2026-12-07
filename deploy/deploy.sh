@@ -90,7 +90,7 @@ wait_healthy() {
 # --------------------------------------------------------------------------------------
 # Failure handling
 # --------------------------------------------------------------------------------------
-PHASE=prepare # prepare -> site-staged -> switching -> done
+PHASE=prepare # prepare -> site-staged -> switching -> complete
 PREV=""
 
 restore_site() {
@@ -284,7 +284,7 @@ fi
 # --------------------------------------------------------------------------------------
 # 9. Success: publish `current`, prune
 # --------------------------------------------------------------------------------------
-PHASE=done
+PHASE=complete
 ln -sfn "$RELEASE_DIR" "$CURRENT_LINK.new"
 mv -Tf "$CURRENT_LINK.new" "$CURRENT_LINK"
 rm -f "$SITE.bak"
