@@ -22,11 +22,16 @@ staticfiles/
 *.tfstate
 *.tfstate.*
 *.tfplan
+# Saved plans (terraform plan -out=tfplan) hold every variable value in readable form
+tfplan
+*.plan
 crash.log
 crash.*.log
 *.tfvars
 *.tfvars.json
 !*.tfvars.example
+# Backend settings for infra/terraform (bucket name includes the account ID)
+infra/terraform/backend.hcl
 override.tf
 override.tf.json
 *_override.tf
@@ -35,6 +40,9 @@ override.tf.json
 # --- Deployment artifacts ---
 dist/
 *.tar.gz
+# Rendered on the host by deploy.sh; never part of the repository or the bundle
+deploy/secrets/
+deploy/alertmanager/alertmanager.yml
 
 # --- IDE / OS ---
 .vscode/

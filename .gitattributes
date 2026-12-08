@@ -1,0 +1,11 @@
+# Keep LF line endings on every platform. Shell scripts and config files run on Linux
+# (CRLF breaks them), and commits are made from Windows.
+* text=auto eol=lf
+
+# Binary files git should never convert
+*.png binary
+*.jpg binary
+*.gif binary
+*.ico binary
+*.gz binary
+*.zip binary

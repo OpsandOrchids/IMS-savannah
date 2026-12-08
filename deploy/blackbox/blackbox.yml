@@ -1,0 +1,15 @@
+# blackbox-exporter modules (docs/monitoring.md). Prometheus's blackbox-healthz job
+# probes http://host.docker.internal/healthz with http_2xx: host nginx -> app -> db.
+
+modules:
+  http_2xx:
+    prober: http
+    timeout: 5s
+    http:
+      method: GET
+      valid_status_codes: [200]
+      preferred_ip_protocol: ip4
+      # A redirect would mean nginx is not proxying /healthz as expected.
+      no_follow_redirects: true
+      fail_if_body_not_matches_regexp:
+        - '"status": ?"ok"'

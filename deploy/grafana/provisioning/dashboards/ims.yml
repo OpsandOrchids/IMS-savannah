@@ -1,0 +1,15 @@
+# Loads every dashboard JSON in deploy/grafana/dashboards/ (mounted read-only at
+# /etc/grafana/dashboards). Dashboards are code: edit the JSON in the repository and
+# deploy; changes made in the UI cannot be saved over them.
+apiVersion: 1
+
+providers:
+  - name: ims
+    folder: IMS
+    type: file
+    disableDeletion: true
+    allowUiUpdates: false
+    updateIntervalSeconds: 60
+    options:
+      path: /etc/grafana/dashboards
+      foldersFromFilesStructure: false

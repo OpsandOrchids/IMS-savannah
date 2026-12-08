@@ -117,18 +117,14 @@ exec bash "$D/deploy.sh" <sha>
 - [SSM agent offline] → The 15-minute deadline fails the job clearly; SSH is the backup path for diagnosis.
 - [Rollback cannot undo a destructive migration] → Expand/contract policy in the `app-operability` spec; reviewers check migrations for drops.
 - [Scan problems surface only at merge, because `develop` doesn't build or scan] → Run Trivy locally before opening the PR; a failed scan on `main` blocks the deploy, so nothing unscanned ships.
-- [Pre-merge verification is manual, not pipeline-driven] → The steps are scripted in `docs/deployment.md` and use the exact bootstrap commands the pipeline sends, so the same code path is tested.
+- [No on-instance test before merge: the first pipeline deploy is the first run of `deploy.sh` on the host] → Accepted to avoid a parallel manual deploy path. The test stage shellchecks the scripts and validates the compose file and nginx config on every `develop` push; a failed first deploy restores the placeholder site, and a fix is merged through the pipeline.
 
 ## Migration Plan
 
 All steps are run by the project owner.
 
 1. Create the GitHub repository; push `develop` (and an initial `main`). Create the `production` environment with deployment branches restricted to `main` (optionally with required reviewers).
-2. Add repository variables from `terraform output`.
+2. Add `production` environment variables from `terraform output` (only the deploy job, which runs in that environment, reads them).
 3. Create the GHCR PAT (`read:packages`) and store it in `/ims/prod/ghcr_token`.
-4. **Before merge (on `develop`):** the pipeline runs only tests, so the image and deploy path are exercised by hand:
-   - build and push a test image to GHCR from your machine (`docker build` + `docker push ghcr.io/<owner>/ims:<sha>`)
-   - upload a bundle to `s3://<bucket>/releases/<sha>/` and run the same bootstrap commands with `aws ssm send-command` (or over SSH with `sudo`)
-   - this verifies a good deploy, automatic rollback, the nginx-config failure path, a missing parameter, and idempotency
-   - manual test images should use a distinguishable tag prefix (e.g. `manual-<sha>`) and be deleted from GHCR afterwards, so only `main` builds remain
-5. **Merge to `main`:** the first pipeline deploy happens here. Verify the full pipeline, serialisation and the `workflow_dispatch` rollback from `main`.
+4. **On `develop`:** the pipeline runs only the test stage. There is no manual deploy: the pipeline is the only way a release reaches the host, and `deploy.sh` accepts only a full 40-character commit SHA as the release tag.
+5. **Merge to `main`:** the first pipeline deploy happens here; GHCR creates the `ims` package on the first push. Verify the full pipeline, serialisation and the `workflow_dispatch` rollback from `main`.

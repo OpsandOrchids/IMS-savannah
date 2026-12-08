@@ -1,0 +1,39 @@
+# Keep the build context small and free of secrets. The image gets its environment
+# from docker compose at run time; it never contains a .env file.
+
+# Secrets and local configuration
+.env
+*.env
+!.env.example
+
+# VCS and editors
+.git
+.gitignore
+.vscode/
+.idea/
+*.swp
+
+# Python caches and virtualenvs
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Local data and build output
+.data/
+staticfiles/
+*.sqlite3
+
+# Tests and dev tooling: not needed at run time (CI runs them outside the image)
+tests/
+pytest.ini
+ruff.toml
+requirements-dev.txt
+
+# Container build files themselves
+Dockerfile
+.dockerignore

@@ -1,0 +1,229 @@
+# Crafty Yarn IMS container stack. One file for local and production use:
+#
+#   local:      cp .env.example .env && docker compose up --build
+#               (builds ims:local from ../app; data in ./.data)
+#   production: deploy.sh (change 4) sets IMAGE_REGISTRY=ghcr.io/<owner>/ims,
+#               IMAGE_TAG=<git sha>, DATA_DIR=/data, then runs
+#               `docker compose pull && docker compose up -d --no-build`
+#
+# nginx is NOT part of this stack: it runs on the host and proxies to 127.0.0.1:8000.
+# Ports are published on loopback only, because Docker's own iptables rules bypass
+# host firewalls. Memory limits follow the budget in deploy/README.md.
+#
+# Monitoring (prometheus, alertmanager, grafana and the exporters) is in the
+# `monitoring` profile. deploy.sh enables it on the host with COMPOSE_PROFILES=monitoring
+# in the rendered .env; a local `docker compose up` starts db and app only.
+#
+# All relative paths resolve against this directory, so the bundle runs from any
+# extraction directory (/opt/ims/releases/<sha>/ on the host).
+
+name: ims
+
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    command:
+      - postgres
+      - -c
+      - shared_buffers=96MB
+      - -c
+      - max_connections=30
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:?POSTGRES_DB is required}
+      POSTGRES_USER: ${POSTGRES_USER:?POSTGRES_USER is required}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
+    volumes:
+      # /data/postgres on the host is the dedicated EBS volume (change 3).
+      - ${DATA_DIR:-./.data}/postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+    # No ports: the database is reachable only on the ims network.
+    networks: [ims]
+    mem_limit: 384m
+    logging: *default-logging
+
+  app:
+    image: ${IMAGE_REGISTRY:-ims}:${IMAGE_TAG:-local}
+    build:
+      context: ../app    # local builds only; the host runs `up --no-build`
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:?DJANGO_SECRET_KEY is required}
+      DJANGO_DEBUG: ${DJANGO_DEBUG:-false}
+      DJANGO_ALLOWED_HOSTS: ${DJANGO_ALLOWED_HOSTS:?DJANGO_ALLOWED_HOSTS is required}
+      DJANGO_CSRF_TRUSTED_ORIGINS: ${DJANGO_CSRF_TRUSTED_ORIGINS:-}
+      DJANGO_SECURE_COOKIES: ${DJANGO_SECURE_COOKIES:-false}
+      DJANGO_LOG_LEVEL: ${DJANGO_LOG_LEVEL:-INFO}
+      DJANGO_TIME_ZONE: ${DJANGO_TIME_ZONE:-UTC}
+      POSTGRES_HOST: db
+      POSTGRES_PORT: "5432"
+      POSTGRES_DB: ${POSTGRES_DB:?POSTGRES_DB is required}
+      POSTGRES_USER: ${POSTGRES_USER:?POSTGRES_USER is required}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
+      GUNICORN_WORKERS: ${GUNICORN_WORKERS:-2}
+    # Host nginx proxies here. Loopback only: unreachable from outside the host.
+    ports:
+      - "127.0.0.1:8000:8000"
+    # The health check (GET /healthz) is defined in app/Dockerfile.
+    networks: [ims]
+    mem_limit: 384m
+    logging: *default-logging
+
+  # ------------------------------------------------------------------------------------
+  # Monitoring (change 5, docs/monitoring.md). UIs on loopback only; reached through SSM
+  # port forwarding. Every target carries a `component` label (deploy/prometheus).
+  # ------------------------------------------------------------------------------------
+  prometheus:
+    image: prom/prometheus:v2.55.1
+    profiles: [monitoring]
+    restart: unless-stopped
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=7d
+      # Links in alert emails point at the port-forwarded address.
+      - --web.external-url=http://localhost:9090
+    volumes:
+      - ./prometheus:/etc/prometheus:ro
+      # /data/prometheus, owned by 65534 (nobody); deploy.sh sets the owner.
+      - ${DATA_DIR:-./.data}/prometheus:/prometheus
+    ports:
+      - "127.0.0.1:9090:9090"
+    networks: [ims]
+    mem_limit: 256m
+    logging: *default-logging
+
+  alertmanager:
+    image: prom/alertmanager:v0.27.0
+    profiles: [monitoring]
+    restart: unless-stopped
+    command:
+      - --config.file=/etc/alertmanager/alertmanager.yml
+      - --storage.path=/alertmanager
+      - --web.external-url=http://localhost:9093
+    volumes:
+      # Both rendered by deploy.sh from Parameter Store (owner 65534, mode 0400); the
+      # bundle ships only alertmanager/alertmanager.yml.tmpl.
+      - ./alertmanager/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+      - ./secrets/smtp_password:/etc/alertmanager/secrets/smtp_password:ro
+    # No ports: Prometheus reaches it on the ims network; the test alert runs amtool
+    # inside the container (docs/monitoring.md).
+    networks: [ims]
+    mem_limit: 64m
+    logging: *default-logging
+
+  grafana:
+    image: grafana/grafana:11.3.0
+    profiles: [monitoring]
+    restart: unless-stopped
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      # Rendered by deploy.sh from /ims/prod/grafana_admin_password (owner 472, 0400).
+      # Grafana applies it only when it first creates its database (docs/monitoring.md).
+      GF_SECURITY_ADMIN_PASSWORD__FILE: /run/secrets/grafana_admin_password
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_SERVER_ROOT_URL: http://localhost:3000/
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: "false"
+      GF_NEWS_NEWS_FEED_ENABLED: "false"
+    volumes:
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/dashboards:/etc/grafana/dashboards:ro
+      # /data/grafana, owned by 472 (grafana); deploy.sh sets the owner.
+      - ${DATA_DIR:-./.data}/grafana:/var/lib/grafana
+      - ./secrets/grafana_admin_password:/run/secrets/grafana_admin_password:ro
+    ports:
+      - "127.0.0.1:3000:3000"
+    networks: [ims]
+    mem_limit: 192m
+    logging: *default-logging
+
+  node-exporter:
+    image: prom/node-exporter:v1.8.2
+    profiles: [monitoring]
+    restart: unless-stopped
+    command:
+      - --path.rootfs=/host
+      - --collector.filesystem.mount-points-exclude=^/(dev|proc|run|sys|var/lib/docker/.+|var/snap/.+)($$|/)
+    # Host processes and filesystems (read-only); /data is visible as /host/data and
+    # reported as mountpoint="/data".
+    pid: host
+    volumes:
+      - /:/host:ro,rslave
+    networks: [ims]
+    mem_limit: 48m
+    logging: *default-logging
+
+  cadvisor:
+    image: gcr.io/cadvisor/cadvisor:v0.49.1
+    profiles: [monitoring]
+    restart: unless-stopped
+    # Trimmed to fit 128 MB: Docker containers only, 30 s housekeeping, no labels
+    # copied into series, and the expensive metric groups off.
+    command:
+      - --docker_only=true
+      - --housekeeping_interval=30s
+      - --store_container_labels=false
+      - --disable_metrics=advtcp,cpu_topology,cpuset,hugetlb,memory_numa,percpu,perf_event,process,referenced_memory,resctrl,sched,tcp,udp
+    privileged: true
+    devices:
+      - /dev/kmsg
+    volumes:
+      - /:/rootfs:ro
+      - /var/run:/var/run:ro
+      - /sys:/sys:ro
+      - /var/lib/docker/:/var/lib/docker:ro
+      - /dev/disk/:/dev/disk:ro
+    networks: [ims]
+    mem_limit: 128m
+    logging: *default-logging
+
+  postgres-exporter:
+    image: quay.io/prometheuscommunity/postgres-exporter:v0.15.0
+    profiles: [monitoring]
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATA_SOURCE_URI: db:5432/${POSTGRES_DB:?POSTGRES_DB is required}?sslmode=disable
+      DATA_SOURCE_USER: ${POSTGRES_USER:?POSTGRES_USER is required}
+      DATA_SOURCE_PASS: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
+    networks: [ims]
+    mem_limit: 48m
+    logging: *default-logging
+
+  blackbox:
+    image: prom/blackbox-exporter:v0.25.0
+    profiles: [monitoring]
+    restart: unless-stopped
+    command:
+      - --config.file=/etc/blackbox/blackbox.yml
+    volumes:
+      - ./blackbox:/etc/blackbox:ro
+    # Probes http://host.docker.internal/healthz: host nginx on port 80, then the app,
+    # then the database; the same path a real client takes.
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    networks: [ims]
+    mem_limit: 32m
+    logging: *default-logging
+
+networks:
+  ims: {}

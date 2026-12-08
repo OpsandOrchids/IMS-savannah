@@ -1,0 +1,230 @@
+#cloud-config
+#
+# Crafty Yarn IMS host bootstrap. Rendered by Terraform's templatefile()
+# (infra/terraform/compute.tf) with: ssh_public_key, data_volume_serial.
+#
+# Any change to this file replaces the instance (user_data_replace_on_change); the
+# data volume and Elastic IP carry over. Template escaping: a shell variable in braces
+# needs a doubled dollar sign (write $${name}); plain $name needs no escaping.
+#
+# Order: SSH (cloud-init modules, early in boot), then bootstrap.sh (runcmd):
+#   1 sshd check  2 SSM agent  3 packages  4 nginx  5 Docker  6 AWS CLI v2
+#   7 swap  8 data volume  9 directories
+# Logs: /var/log/cloud-init-output.log ; status: cloud-init status --long
+
+# --- SSH: admin key for the default `ubuntu` user; no passwords, no root ---------------
+ssh_pwauth: false
+disable_root: true
+ssh_authorized_keys:
+  - ${jsonencode(ssh_public_key)}
+
+# bootstrap.sh runs apt itself, with retries (see compute.tf on the EIP switch).
+package_update: false
+package_upgrade: false
+
+write_files:
+  # sshd keeps the first value it reads for each option; 10-* sorts before
+  # cloud-init's own 50-cloud-init.conf.
+  - path: /etc/ssh/sshd_config.d/10-ims-hardening.conf
+    owner: root:root
+    permissions: "0644"
+    content: |
+      # Managed by cloud-init (infra/cloud-init/user-data.yaml.tftpl). Do not edit.
+      PubkeyAuthentication yes
+      PasswordAuthentication no
+      KbdInteractiveAuthentication no
+      PermitRootLogin no
+      AllowUsers ubuntu
+      MaxAuthTries 3
+      X11Forwarding no
+
+  # Read by Docker when it first starts: every container keeps at most 3 x 10 MB of logs.
+  - path: /etc/docker/daemon.json
+    owner: root:root
+    permissions: "0644"
+    content: |
+      {
+        "log-driver": "json-file",
+        "log-opts": { "max-size": "10m", "max-file": "3" }
+      }
+
+  - path: /etc/sysctl.d/90-ims.conf
+    owner: root:root
+    permissions: "0644"
+    content: |
+      # Swap is a safety net for the tight memory budget, not working memory.
+      vm.swappiness = 10
+
+  # nginx files are staged here and installed by bootstrap.sh after the nginx package,
+  # so the package's first start never sees two default servers.
+  - path: /opt/ims/bootstrap/nginx-hardening.conf
+    owner: root:root
+    permissions: "0644"
+    content: |
+      # Managed by cloud-init. Hide the nginx version in headers and error pages.
+      server_tokens off;
+
+  - path: /opt/ims/bootstrap/nginx-placeholder.conf
+    owner: root:root
+    permissions: "0644"
+    content: |
+      # Placeholder installed by cloud-init. The first deploy replaces this file with
+      # deploy/nginx/ims.conf from the release bundle (same path and name).
+      server {
+          listen 80 default_server;
+          server_name _;
+          server_tokens off;
+          default_type text/plain;
+
+          location / {
+              return 503 "not yet deployed\n";
+          }
+      }
+
+  - path: /opt/ims/bootstrap/bootstrap.sh
+    owner: root:root
+    permissions: "0755"
+    content: |
+      #!/usr/bin/env bash
+      # First-boot bootstrap, run once by cloud-init (runcmd). Idempotent, so it is
+      # safe to re-run by hand: sudo /opt/ims/bootstrap/bootstrap.sh
+      set -euo pipefail
+      export DEBIAN_FRONTEND=noninteractive
+
+      BOOTSTRAP_DIR=/opt/ims/bootstrap
+      DATA_DEVICE_LINK=/dev/disk/by-id/nvme-Amazon_Elastic_Block_Store_${data_volume_serial}
+
+      log() { echo "[ims-bootstrap] $(date -u +%Y-%m-%dT%H:%M:%SZ) $*"; }
+
+      # Network calls can fail for a few seconds while the Elastic IP replaces the
+      # launch address, and mirrors are occasionally flaky.
+      retry() {
+        local attempt=1
+        until "$@"; do
+          if [ "$attempt" -ge 6 ]; then
+            log "giving up after $attempt attempts: $*"
+            return 1
+          fi
+          log "attempt $attempt failed, retrying: $*"
+          sleep $((attempt * 10))
+          attempt=$((attempt + 1))
+        done
+      }
+
+      # unattended-upgrades often holds the dpkg lock during first boot.
+      apt_get() { apt-get -o DPkg::Lock::Timeout=600 -y -q "$@"; }
+
+      # -- 1. SSH -------------------------------------------------------------------
+      log "1/9 ssh: validating the hardened sshd configuration"
+      install -d -m 0755 /run/sshd   # sshd -t needs it before ssh has started once
+      sshd -t
+      systemctl try-reload-or-restart ssh.service
+
+      # -- 2. SSM agent (early, so later failures can be debugged over SSM) ----------
+      log "2/9 ssm agent: ensuring it is enabled and running"
+      if snap list amazon-ssm-agent >/dev/null 2>&1; then
+        snap start --enable amazon-ssm-agent
+      elif systemctl cat amazon-ssm-agent.service >/dev/null 2>&1; then
+        systemctl enable --now amazon-ssm-agent.service
+      else
+        log "ERROR: amazon-ssm-agent is not installed on this AMI"
+        exit 1
+      fi
+
+      # -- 3. Base packages and nginx -----------------------------------------------
+      log "3/9 packages: ca-certificates curl unzip jq nginx"
+      retry apt_get update
+      retry apt_get install ca-certificates curl unzip jq nginx
+
+      # -- 4. nginx: host web server with a 503 placeholder site --------------------
+      log "4/9 nginx: removing the default site, installing the placeholder"
+      rm -f /etc/nginx/sites-enabled/default
+      install -m 0644 "$BOOTSTRAP_DIR/nginx-hardening.conf" /etc/nginx/conf.d/00-hardening.conf
+      # Never overwrite a config a deploy has already installed (manual re-runs).
+      if [ ! -e /etc/nginx/sites-available/ims.conf ]; then
+        install -m 0644 "$BOOTSTRAP_DIR/nginx-placeholder.conf" /etc/nginx/sites-available/ims.conf
+      fi
+      ln -sfn /etc/nginx/sites-available/ims.conf /etc/nginx/sites-enabled/ims.conf
+      nginx -t
+      systemctl enable nginx.service
+      systemctl reload-or-restart nginx.service
+
+      # -- 5. Docker Engine and the compose plugin, from Docker's apt repository ----
+      log "5/9 docker: installing Docker Engine and the compose plugin"
+      if ! command -v docker >/dev/null 2>&1; then
+        install -m 0755 -d /etc/apt/keyrings
+        retry curl -fsSL https://download.docker.com/linux/ubuntu/gpg -o /etc/apt/keyrings/docker.asc
+        chmod a+r /etc/apt/keyrings/docker.asc
+        . /etc/os-release
+        echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/ubuntu $VERSION_CODENAME stable" \
+          > /etc/apt/sources.list.d/docker.list
+        retry apt_get update
+        retry apt_get install docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
+      fi
+      systemctl enable --now docker.service
+      usermod -aG docker ubuntu
+
+      # -- 6. AWS CLI v2 (not packaged for Ubuntu 24.04) ----------------------------
+      log "6/9 aws cli: installing v2"
+      if ! aws --version 2>/dev/null | grep -q '^aws-cli/2'; then
+        tmp=$(mktemp -d)
+        retry curl -fsSL "https://awscli.amazonaws.com/awscli-exe-linux-$(uname -m).zip" -o "$tmp/awscliv2.zip"
+        unzip -q "$tmp/awscliv2.zip" -d "$tmp"
+        "$tmp/aws/install" --update
+        rm -rf "$tmp"
+      fi
+
+      # -- 7. 2 GB swap file, swappiness 10 -----------------------------------------
+      log "7/9 swap: 2 GB /swapfile"
+      if [ ! -f /swapfile ]; then
+        fallocate -l 2G /swapfile
+        chmod 600 /swapfile
+        mkswap /swapfile
+      fi
+      swapon --show=NAME --noheadings | grep -qx /swapfile || swapon /swapfile
+      grep -q '^/swapfile ' /etc/fstab || echo '/swapfile none swap sw 0 0' >> /etc/fstab
+      sysctl -p /etc/sysctl.d/90-ims.conf
+
+      # -- 8. Data volume at /data: format ONLY if it has no filesystem -------------
+      log "8/9 data volume: waiting up to 300s for $DATA_DEVICE_LINK"
+      for _ in $(seq 1 60); do
+        [ -e "$DATA_DEVICE_LINK" ] && break
+        sleep 5
+      done
+      if [ ! -e "$DATA_DEVICE_LINK" ]; then
+        # Stop here: creating /data/* on the root volume would put data in the wrong place.
+        log "ERROR: data volume not attached after 300s"
+        exit 1
+      fi
+      device=$(readlink -f "$DATA_DEVICE_LINK")
+      if blkid -p "$device" >/dev/null 2>&1; then
+        log "existing filesystem on $device: mounting without formatting"
+      else
+        log "no filesystem on $device: formatting ext4 (new volume)"
+        mkfs.ext4 -q -L ims-data "$device"
+      fi
+      uuid=$(blkid -s UUID -o value "$device" || true)
+      if [ -z "$uuid" ]; then
+        log "ERROR: no filesystem UUID on $device"
+        exit 1
+      fi
+      mkdir -p /data
+      grep -q "^UUID=$uuid " /etc/fstab || echo "UUID=$uuid /data ext4 defaults,nofail 0 2" >> /etc/fstab
+      systemctl daemon-reload
+      mountpoint -q /data || mount /data
+      if ! mountpoint -q /data; then
+        log "ERROR: /data is not mounted"
+        exit 1
+      fi
+
+      # -- 9. Directory layout ------------------------------------------------------
+      # Ownership of the monitoring directories is set by deploy.sh (change 5).
+      log "9/9 directories: /data/{postgres,prometheus,grafana} and /opt/ims/releases"
+      mkdir -p /data/postgres /data/prometheus /data/grafana /opt/ims/releases
+
+      log "bootstrap complete"
+
+runcmd:
+  - [bash, /opt/ims/bootstrap/bootstrap.sh]
+
+final_message: "Crafty Yarn IMS bootstrap finished after $UPTIME seconds"

@@ -100,5 +100,5 @@ All steps are run by the project owner from their machine, on the `develop` bran
 1. `infra/bootstrap`: `terraform init && terraform apply` (creates the state bucket).
 2. `infra/terraform`: `terraform init` (S3 backend), `terraform apply`.
 3. Create the `/ims/prod/*` SecureString parameters (runbook).
-4. Copy the Terraform outputs into GitHub repository variables (change 4).
+4. Copy the Terraform outputs into the GitHub `production` environment variables (change 4).
 5. Rollback: `terraform apply` of the previous commit; data is unaffected because the volume is protected.

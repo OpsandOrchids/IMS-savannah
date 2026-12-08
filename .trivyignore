@@ -1,0 +1,14 @@
+# Trivy exceptions for the pipeline's scan stage. Keep this list empty whenever possible.
+#
+# Policy (docs/deployment.md, "Vulnerability exceptions"): add an entry only when a
+# finding cannot be fixed by updating the base image or a dependency, and only with
+#   - the CVE ID on its own line,
+#   - a comment above it giving the reason, the affected package and why it is not
+#     exploitable here, and
+#   - an expiry date in that comment (at most 30 days out); remove or re-justify the
+#     entry when the date passes.
+#
+# Example:
+#   # openssl (base image): CVE in a code path the app never uses; no Debian fix yet.
+#   # Expires 2027-01-15. Owner: <you>
+#   CVE-2026-00000
