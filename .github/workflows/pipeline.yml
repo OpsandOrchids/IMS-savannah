@@ -202,6 +202,12 @@ jobs:
           labels: org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
           # A plain image manifest: scanned-<sha> and <sha> then show one identical digest.
           provenance: false
+          # Always start from the newest python:3.12-slim, and rebuild the runtime stage
+          # every time so its `apt-get upgrade` installs current Debian security fixes
+          # (a cached layer would keep yesterday's packages). The builder stage, with
+          # the slow wheel builds, stays cached.
+          pull: true
+          no-cache-filters: runtime
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
