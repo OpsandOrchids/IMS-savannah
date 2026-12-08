@@ -32,6 +32,13 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PIP_NO_CACHE_DIR=1 \
     GUNICORN_WORKERS=2
 
+# Debian security updates published after the base image was built (e.g. openssl,
+# zstd). The pipeline rebuilds this stage without cache (no-cache-filters: runtime),
+# so every build picks up the current fixes; the Trivy scan then sees patched packages.
+RUN apt-get update \
+ && apt-get upgrade -y --no-install-recommends \
+ && rm -rf /var/lib/apt/lists/*
+
 # Unprivileged runtime user with a fixed UID/GID.
 RUN groupadd --system --gid 10001 app \
  && useradd --system --uid 10001 --gid app --no-create-home --shell /usr/sbin/nologin app

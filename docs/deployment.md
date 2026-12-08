@@ -203,13 +203,17 @@ deploy. Running containers are not affected by an expired token.
 
 The scan fails on HIGH and CRITICAL findings that have a fix (`--ignore-unfixed`).
 Fix them first: rebuild to pick up a patched base image, or bump the dependency.
+OS packages fix themselves on a rebuild: the runtime stage runs `apt-get upgrade` and
+the pipeline builds it with `pull: true` and `no-cache-filters: runtime`, so a re-run
+after Debian publishes a fix passes. Push a commit (or re-run the failed workflow) to
+rebuild.
 Only when that is impossible, add the CVE to [.trivyignore](../.trivyignore) with a
 comment giving the reason, the package, why it is not exploitable here and an expiry
 date at most 30 days out. Remove or re-justify entries when they expire.
 
 To scan before merging:
 ```bash
-docker build -t ims:local app/
+docker build --pull --no-cache-filter runtime -t ims:local app/   # built the way CI builds it
 MSYS_NO_PATHCONV=1 docker run --rm -v /var/run/docker.sock:/var/run/docker.sock \
   aquasec/trivy:0.58.1 image --severity HIGH,CRITICAL --ignore-unfixed ims:local
 ```
