@@ -171,7 +171,10 @@ services:
     logging: *default-logging
 
   cadvisor:
-    image: gcr.io/cadvisor/cadvisor:v0.49.1
+    # v0.53+ understands Docker's containerd image store (the default on current
+    # Docker Engine); older releases drop every container with "failed to identify the
+    # read-write layer ID". New releases are published on ghcr.io, not gcr.io.
+    image: ghcr.io/google/cadvisor:v0.60.6
     profiles: [monitoring]
     restart: unless-stopped
     # Trimmed to fit 128 MB: Docker containers only, 30 s housekeeping, no labels
@@ -189,6 +192,8 @@ services:
       - /var/run:/var/run:ro
       - /sys:/sys:ro
       - /var/lib/docker/:/var/lib/docker:ro
+      # containerd image store: snapshots and metadata (the socket is under /var/run)
+      - /var/lib/containerd/:/var/lib/containerd:ro
       - /dev/disk/:/dev/disk:ro
     networks: [ims]
     mem_limit: 128m

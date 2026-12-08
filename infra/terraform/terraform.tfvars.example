@@ -14,6 +14,12 @@ ssh_public_key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExampleExampleExampleExam
 # `production` environment.
 github_repository = "your-github-user/IMS-savannah"
 
+# If GitHub's OIDC subject includes immutable IDs (repo:owner@<id>/repo@<id>:...; see a
+# refused AssumeRoleWithWebIdentity in CloudTrail, docs/deployment.md troubleshooting),
+# set both IDs. `gh api repos/<owner>/<repo> --jq '.owner.id, .id'` prints them.
+# github_owner_id      = "123456"
+# github_repository_id = "987654321"
+
 # Set to false if this AWS account already has the token.actions.githubusercontent.com
 # OIDC provider (there can be only one per account).
 create_github_oidc_provider = true

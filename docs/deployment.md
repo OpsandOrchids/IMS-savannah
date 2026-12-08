@@ -249,7 +249,7 @@ forward.
 | Symptom | Likely cause |
 |---|---|
 | deploy: `scanned-<sha> does not exist` | the SHA was never built on `main`, or the scan failed |
-| deploy: `Could not assume role` | `production` environment missing or not restricted to `main`; `github_repository` in Terraform differs from the real `owner/repo` (case matters) |
+| deploy: `Could not assume role` (`Not authorized to perform sts:AssumeRoleWithWebIdentity`) | the token's subject differs from the role's trust policy. See it in CloudTrail: `aws cloudtrail lookup-events --lookup-attributes AttributeKey=EventName,AttributeValue=AssumeRoleWithWebIdentity --max-results 5 --query 'Events[].CloudTrailEvent' --output text \| grep -o '"userName":"[^"]*"'`. It must be `repo:<owner/repo>:environment:production` (environment name in lower case; `github_repository` with GitHub's exact case), or with IDs, `repo:<owner>@<id>/<repo>@<id>:environment:production`: then set `github_owner_id` and `github_repository_id` in Terraform |
 | build: `permission_denied: write_package` | a package named `ims` already exists and is not linked to this repository; in its settings, grant the repository Write in **Manage Actions access** |
 | host: `missing parameters: ...` | create the named parameter (runbook §1.4) |
 | host: login fails | expired or wrong `ghcr_token` |

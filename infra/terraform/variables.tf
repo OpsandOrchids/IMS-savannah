@@ -40,6 +40,28 @@ variable "github_repository" {
   }
 }
 
+variable "github_owner_id" {
+  description = "Numeric ID of the repository owner. Set it (with github_repository_id) when GitHub's OIDC subject has the form repo:owner@<id>/repo@<id>:..., as CloudTrail shows for a refused AssumeRoleWithWebIdentity. Empty: subject without IDs."
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = can(regex("^[0-9]*$", var.github_owner_id))
+    error_message = "github_owner_id must be the numeric ID (or empty)."
+  }
+}
+
+variable "github_repository_id" {
+  description = "Numeric ID of the repository; see github_owner_id."
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = can(regex("^[0-9]*$", var.github_repository_id))
+    error_message = "github_repository_id must be the numeric ID (or empty)."
+  }
+}
+
 variable "create_github_oidc_provider" {
   description = "Create the GitHub Actions OIDC provider. Set false if the account already has one for token.actions.githubusercontent.com."
   type        = bool
