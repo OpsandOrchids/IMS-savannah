@@ -162,6 +162,10 @@ web server (start it again afterwards).
 | blackbox | 32 MB |
 | **Total** | **1536 MB** of 2 GB, plus 2 GB swap |
 
+cAdvisor must be v0.53 or later: current Docker Engine stores images in containerd,
+and older cAdvisor releases then drop every container (log: `failed to identify the
+read-write layer ID`), leaving the Containers dashboard empty.
+
 cAdvisor is trimmed to fit (`--docker_only`, 30 s housekeeping, container labels not
 copied, expensive metric groups disabled). Check actual use with
 `sudo docker stats --no-stream`. HostLowMemory and SwapHigh watch the whole budget.

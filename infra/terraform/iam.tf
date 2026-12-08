@@ -119,6 +119,16 @@ locals {
     ? aws_iam_openid_connect_provider.github[0].arn
     : data.aws_iam_openid_connect_provider.github[0].arn
   )
+
+  # GitHub's OIDC subject names the repository either as owner/repo or, with immutable
+  # IDs, as owner@<owner id>/repo@<repo id>. The IDs pin the trust to this exact
+  # repository: a repository re-created later under the same name gets new IDs.
+  github_repo_parts = split("/", var.github_repository)
+  github_subject_repo = (
+    var.github_owner_id != "" && var.github_repository_id != ""
+    ? "${local.github_repo_parts[0]}@${var.github_owner_id}/${local.github_repo_parts[1]}@${var.github_repository_id}"
+    : var.github_repository
+  )
 }
 
 resource "aws_iam_role" "deploy" {
@@ -138,7 +148,7 @@ resource "aws_iam_role" "deploy" {
       Condition = {
         StringEquals = {
           "${local.github_oidc_url}:aud" = "sts.amazonaws.com"
-          "${local.github_oidc_url}:sub" = "repo:${var.github_repository}:environment:production"
+          "${local.github_oidc_url}:sub" = "repo:${local.github_subject_repo}:environment:production"
         }
       }
     }]
