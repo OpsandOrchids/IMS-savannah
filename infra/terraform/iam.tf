@@ -51,16 +51,6 @@ resource "aws_iam_role_policy" "instance" {
         NotResource = local.ssm_param_arns
       },
       {
-        # SecureString values use the AWS-managed aws/ssm key; only via SSM.
-        Sid      = "DecryptParametersViaSsm"
-        Effect   = "Allow"
-        Action   = "kms:Decrypt"
-        Resource = "arn:${local.partition}:kms:${var.aws_region}:${local.account_id}:key/*"
-        Condition = {
-          StringEquals = { "kms:ViaService" = "ssm.${var.aws_region}.amazonaws.com" }
-        }
-      },
-      {
         Sid      = "ReadReleaseBundles"
         Effect   = "Allow"
         Action   = "s3:GetObject"
